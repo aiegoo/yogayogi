@@ -1,0 +1,136 @@
+# ============================================================
+# Yogayogi – Docker Compose
+# Optimised for NVIDIA RTX 4050 8 GB (WSL2 / CUDA 12.x)
+# ============================================================
+# Prerequisites (WSL2):
+#   1. Install NVIDIA Container Toolkit inside WSL2:
+#        sudo apt-get install -y nvidia-container-toolkit
+#        sudo nvidia-ctk runtime configure --runtime=docker
+#        sudo service docker restart
+#   2. Verify GPU is visible:
+#        docker run --rm --gpus all nvidia/cuda:12.3.0-base-ubuntu22.04 nvidia-smi
+# ============================================================
+
+services:
+
+  # ----------------------------------------------------------
+  # PostgreSQL 16 with pgvector extension
+  # ----------------------------------------------------------
+  postgres:
+    image: pgvector/pgvector:pg16
+    container_name: yogayogi-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-yogayogi}
+      POSTGRES_USER: ${POSTGRES_USER:-yogayogi}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-yogayogi_secret}
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-yogayogi} -d ${POSTGRES_DB:-yogayogi}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # ----------------------------------------------------------
+  # Ollama – local LLM inference on RTX 4050 (NVIDIA GPU)
+  # Models used:
+  #   - nomic-embed-text  (274 MB) – sentence embeddings
+  #   - (optional) llama3.2:3b   – lightweight chat model
+  # RTX 4050 8 GB VRAM is sufficient for the embedding model
+  # and small (<= 4-bit quantised 7B) chat models.
+  # ----------------------------------------------------------
+  ollama:
+    image: ollama/ollama:latest
+    container_name: yogayogi-ollama
+    restart: unless-stopped
+    ports:
+      - "11434:11434"
+    volumes:
+      - ollama_models:/root/.ollama
+    environment:
+      - OLLAMA_KEEP_ALIVE=24h
+      # Limit VRAM usage – leave headroom for the OS on an 8 GB card
+      - OLLAMA_GPU_LAYERS=35
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:11434/"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+
+  # ----------------------------------------------------------
+  # Ollama model pull – runs once to pre-load the embedding model
+  # ----------------------------------------------------------
+  ollama-init:
+    image: curlimages/curl:latest
+    container_name: yogayogi-ollama-init
+    depends_on:
+      ollama:
+        condition: service_healthy
+    restart: "no"
+    entrypoint: >
+      sh -c "
+        echo 'Pulling nomic-embed-text model...' &&
+        curl -s -X POST http://ollama:11434/api/pull \
+             -H 'Content-Type: application/json' \
+             -d '{\"name\": \"nomic-embed-text\"}' &&
+        echo 'Model pull complete.'
+      "
+
+  # ----------------------------------------------------------
+  # Spring Boot application (yogayogi backend)
+  # ----------------------------------------------------------
+  yogayogi-app:
+    image: yogayogi:latest
+    container_name: yogayogi-app
+    build:
+      context: .
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      ollama:
+        condition: service_healthy
+    ports:
+      - "8080:8080"
+    environment:
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/${POSTGRES_DB:-yogayogi}
+      SPRING_DATASOURCE_USERNAME: ${POSTGRES_USER:-yogayogi}
+      SPRING_DATASOURCE_PASSWORD: ${POSTGRES_PASSWORD:-yogayogi_secret}
+      LANGCHAIN4J_OPEN_AI_CHAT_MODEL_API_KEY: ${OPENAI_API_KEY}
+      LANGCHAIN4J_OLLAMA_EMBEDDING_MODEL_BASE_URL: http://ollama:11434
+      LANGCHAIN4J_OLLAMA_EMBEDDING_MODEL_MODEL_NAME: nomic-embed-text
+    profiles:
+      - full
+
+  # ----------------------------------------------------------
+  # Cloudflare Tunnel – exposes local port 8080 to the internet
+  # Set CLOUDFLARE_TUNNEL_TOKEN in .env
+  # ----------------------------------------------------------
+  cloudflared:
+    image: cloudflare/cloudflared:latest
+    container_name: yogayogi-cloudflared
+    restart: unless-stopped
+    command: tunnel --no-autoupdate run --token ${CLOUDFLARE_TUNNEL_TOKEN}
+    depends_on:
+      - yogayogi-app
+    profiles:
+      - full
+
+volumes:
+  postgres_data:
+  ollama_models:
+
+networks:
+  default:
+    name: yogayogi-network

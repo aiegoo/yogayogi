@@ -1,0 +1,64 @@
+spring:
+  application:
+    name: yogayogi
+
+  # ---- Virtual Threads (Project Loom) ----
+  threads:
+    virtual:
+      enabled: true
+
+  # ---- DataSource ----
+  datasource:
+    url: ${SPRING_DATASOURCE_URL:jdbc:postgresql://localhost:5432/yogayogi}
+    username: ${SPRING_DATASOURCE_USERNAME:yogayogi}
+    password: ${SPRING_DATASOURCE_PASSWORD:yogayogi_secret}
+    driver-class-name: org.postgresql.Driver
+
+  # ---- JPA / Hibernate ----
+  jpa:
+    hibernate:
+      ddl-auto: validate          # Flyway manages the schema
+    show-sql: false
+    properties:
+      hibernate:
+        dialect: org.hibernate.dialect.PostgreSQLDialect
+        format_sql: true
+
+  # ---- Flyway migrations ----
+  flyway:
+    enabled: true
+    locations: classpath:db/migration
+    baseline-on-migrate: true
+
+# ---- LangChain4j – OpenAI (high-reasoning, saves Ollama tokens) ----
+langchain4j:
+  open-ai:
+    chat-model:
+      api-key: ${OPENAI_API_KEY:demo}
+      model-name: gpt-4o-mini      # cost-effective high-reasoning model
+      temperature: 0.0             # deterministic extraction
+      max-tokens: 512
+      log-requests: false
+      log-responses: false
+
+  # ---- LangChain4j – Ollama (local GPU embeddings, zero API cost) ----
+  ollama:
+    embedding-model:
+      base-url: ${LANGCHAIN4J_OLLAMA_EMBEDDING_MODEL_BASE_URL:http://localhost:11434}
+      model-name: ${LANGCHAIN4J_OLLAMA_EMBEDDING_MODEL_MODEL_NAME:nomic-embed-text}
+      log-requests: false
+      log-responses: false
+
+# ---- Actuator ----
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics
+
+# ---- Logging ----
+logging:
+  level:
+    com.yogayogi: DEBUG
+    dev.langchain4j: INFO
+    org.springframework.web: INFO

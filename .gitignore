@@ -1,0 +1,42 @@
+# ----- Build artifacts -----
+target/
+*.class
+*.jar
+*.war
+*.ear
+*.nar
+
+# ----- Maven -----
+.mvn/
+mvnw
+mvnw.cmd
+!.mvn/wrapper/maven-wrapper.jar
+
+# ----- IDE -----
+.idea/
+*.iml
+*.iws
+*.ipr
+.project
+.classpath
+.settings/
+.vscode/
+*.swp
+*.swo
+
+# ----- Secrets – NEVER commit -----
+.env
+
+# ----- OS -----
+.DS_Store
+Thumbs.db
+
+# ----- Logs -----
+*.log
+logs/
+
+# ----- Docker -----
+docker-compose.override.yml
+
+# ----- Spring Boot DevTools -----
+spring-devtools.properties
